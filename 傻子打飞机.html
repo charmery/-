@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>傻子打飞机</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { 
+            background: #1a1a2e; 
+            display: flex; 
+            justify-content: center; 
+            align-items: center; 
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+        }
+        #gameContainer {
+            position: relative;
+        }
+        canvas {
+            background: linear-gradient(180deg, #0f0c29, #302b63, #24243e);
+            border: 2px solid #4a4a8a;
+            border-radius: 8px;
+            box-shadow: 0 0 20px rgba(100, 100, 255, 0.3);
+        }
+        #score {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #fff;
+            font-size: 18px;
+            text-shadow: 2px 2px 4px #000;
+        }
+        #startScreen, #gameOverScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #fff;
+            border-radius: 8px;
+        }
+        h1 { 
+            font-size: 32px; 
+            color: #ff6b6b;
+            text-shadow: 0 0 10px #ff6b6b;
+            margin-bottom: 20px;
+        }
+        p { font-size: 16px; margin: 10px 0; color: #aaa; }
+        button {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: #fff;
+            border: none;
+            padding: 15px 40px;
+            font-size: 18px;
+            border-radius: 25px;
+            cursor: pointer;
+            margin-top: 20px;
+            transition: transform 0.2s;
+        }
+        button:hover { transform: scale(1.05); }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas" width="360" height="640"></canvas>
+        <div id="score">得分: 0</div>
+        
+        <div id="startScreen">
+            <h1>🤪 傻子打飞机</h1>
+            <p>点击或触摸开始</p>
+            <p>拖动飞机移动</p>
+            <p>击败所有敌人!</p>
+            <button onclick="startGame()">开始游戏</button>
+        </div>
+        
+        <div id="gameOverScreen" class="hidden">
+            <h1>💀 游戏结束</h1>
+            <p id="finalScore">得分: 0</p>
+            <button onclick="startGame()">再来一局</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const finalScoreEl = document.getElementById('finalScore');
+
+        let gameRunning = false;
+        let score = 0;
+        let player = { x: 160, y: 500, width: 40, height: 50, speed: 8 };
+        let bullets = [];
+        let enemies = [];
+        let enemyBullets = [];
+        let lastEnemySpawn = 0;
+        let touchStartX, touchStartY;
+
+        // 玩家飞机绘制
+        function drawPlayer() {
+            ctx.fillStyle = '#ff6b6b';
+            ctx.beginPath();
+            ctx.moveTo(player.x, player.y);
+            ctx.lineTo(player.x - 20, player.y + 50);
+            ctx.lineTo(player.x, player.y + 40);
+            ctx.lineTo(player.x + 20, player.y + 50);
+            ctx.closePath();
+            ctx.fill();
+            
+            // 驾驶舱
+            ctx.fillStyle = '#ffd93d';
+            ctx.beginPath();
+            ctx.arc(player.x, player.y + 20, 8, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 敌人飞机绘制
+        function drawEnemy(enemy) {
+            ctx.fillStyle = '#4ecdc4';
+            ctx.beginPath();
+            ctx.moveTo(enemy.x, enemy.y + 30);
+            ctx.lineTo(enemy.x - 20, enemy.y);
+            ctx.lineTo(enemy.x + 20, enemy.y);
+            ctx.closePath();
+            ctx.fill();
+            
+            // 眼睛
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(enemy.x - 8, enemy.y + 10, 4, 0, Math.PI * 2);
+            ctx.arc(enemy.x + 8, enemy.y + 10, 4, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 子弹绘制
+        function drawBullet(bullet) {
+            ctx.fillStyle = '#ffd93d';
+            ctx.fillRect(bullet.x - 3, bullet.y, 6, 15);
+        }
+
+        // 敌人子弹绘制
+        function drawEnemyBullet(bullet) {
+            ctx.fillStyle = '#ff6b6b';
+            ctx.beginPath();
+            ctx.arc(bullet.x, bullet.y, 5, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // 绘制星星背景
+        function drawStars() {
+            ctx.fillStyle = '#fff';
+            for (let i = 0; i < 50; i++) {
+                const x = (i * 73 + Date.now() * 0.02) % canvas.width;
+                const y = (i * 47 + Date.now() * 0.05) % canvas.height;
+                ctx.fillRect(x, y, 2, 2);
+            }
+        }
+
+        function spawnEnemy() {
+            const enemy = {
+                x: Math.random() * (canvas.width - 40) + 20,
+                y: -30,
+                width: 40,
+                height: 30,
+                speed: 2 + Math.random() * 2,
+                hp: 1,
+                shootTimer: 0
+            };
+            enemies.push(enemy);
+        }
+
+        function update() {
+            if (!gameRunning) return;
+
+            // 生成敌人
+            if (Date.now() - lastEnemySpawn > 1000) {
+                spawnEnemy();
+                lastEnemySpawn = Date.now();
+            }
+
+            // 更新子弹
+            bullets = bullets.filter(b => {
+                b.y -= 10;
+                return b.y > -20;
+            });
+
+            // 更新敌人子弹
+            enemyBullets = enemyBullets.filter(b => {
+                b.y += 6;
+                return b.y < canvas.height + 20;
+            });
+
+            // 更新敌人
+            enemies = enemies.filter(enemy => {
+                enemy.y += enemy.speed;
+                enemy.shootTimer++;
+                
+                // 敌人射击
+                if (enemy.shootTimer > 60 && Math.random() < 0.02) {
+                    enemyBullets.push({ x: enemy.x, y: enemy.y + 30 });
+                    enemy.shootTimer = 0;
+                }
+
+                // 检测子弹击中敌人
+                bullets = bullets.filter(bullet => {
+                    if (bullet.x > enemy.x - 20 && bullet.x < enemy.x + 20 &&
+                        bullet.y > enemy.y && bullet.y < enemy.y + 30) {
+                        enemy.hp--;
+                        score += 10;
+                        scoreEl.textContent = '得分: ' + score;
+                        return false;
+                    }
+                    return true;
+                });
+
+                // 碰撞检测 - 玩家
+                if (player.x > enemy.x - 25 && player.x < enemy.x + 25 &&
+                    player.y > enemy.y && player.y < enemy.y + 50) {
+                    gameOver();
+                }
+
+                return enemy.hp > 0 && enemy.y < canvas.height + 50;
+            });
+
+            // 碰撞检测 - 敌人子弹
+            enemyBullets.forEach(bullet => {
+                if (Math.abs(bullet.x - player.x) < 20 && 
+                    Math.abs(bullet.y - (player.y + 25)) < 25) {
+                    gameOver();
+                }
+            });
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawStars();
+            drawPlayer();
+            bullets.forEach(drawBullet);
+            enemies.forEach(drawEnemy);
+            enemyBullets.forEach(drawEnemyBullet);
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            if (gameRunning) {
+                requestAnimationFrame(gameLoop);
+            }
+        }
+
+        function startGame() {
+            score = 0;
+            bullets = [];
+            enemies = [];
+            enemyBullets = [];
+            player.x = canvas.width / 2;
+            player.y = 500;
+            scoreEl.textContent = '得分: 0';
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            gameRunning = true;
+            lastEnemySpawn = Date.now();
+            gameLoop();
+        }
+
+        function gameOver() {
+            gameRunning = false;
+            finalScoreEl.textContent = '得分: ' + score;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        // 触摸/鼠标控制
+        let isTouching = false;
+
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            isTouching = true;
+            const touch = e.touches[0];
+            const rect = canvas.getBoundingClientRect();
+            player.x = touch.clientX - rect.left;
+        });
+
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            if (isTouching && gameRunning) {
+                const touch = e.touches[0];
+                const rect = canvas.getBoundingClientRect();
+                player.x = touch.clientX - rect.left;
+            }
+        });
+
+        canvas.addEventListener('touchend', () => {
+            isTouching = false;
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+            isTouching = true;
+            const rect = canvas.getBoundingClientRect();
+            player.x = e.clientX - rect.left;
+        });
+
+        canvas.addEventListener('mousemove', (e) => {
+            if (isTouching && gameRunning) {
+                const rect = canvas.getBoundingClientRect();
+                player.x = e.clientX - rect.left;
+            }
+        });
+
+        canvas.addEventListener('mouseup', () => {
+            isTouching = false;
+        });
+
+        // 键盘控制
+        document.addEventListener('keydown', (e) => {
+            if (!gameRunning) return;
+            if (e.key === 'ArrowLeft' || e.key === 'a') player.x -= player.speed;
+            if (e.key === 'ArrowRight' || e.key === 'd') player.x += player.speed;
+            player.x = Math.max(20, Math.min(canvas.width - 20, player.x));
+        });
+    </script>
+</body>
+</html>
